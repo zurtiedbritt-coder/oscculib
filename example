@@ -3,7 +3,6 @@ getgenv().oscc_settings = {
     HideAllKey = Enum.KeyCode.End,
     UnloadKey = nil,
     Theme = "Sakura",
-    Font = "ProggyTiny",
     Snow = true,
     UIScale = 1,
     DisableOnUnload = true,
