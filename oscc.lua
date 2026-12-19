@@ -36,12 +36,24 @@ Lib.Settings = {
     UnloadKey = nil,
     DisableOnUnload = true,
     ConfirmUnload = true,
+    Mobile = "auto",
+    MobileButton = true,
+    AutoFit = true,
 }
 if type(genv.oscc_settings) == "table" then
     for k, v in pairs(genv.oscc_settings) do Lib.Settings[k] = v end
 end
+if Lib.Settings.Mobile == "auto" or Lib.Settings.Mobile == nil then
+    Lib.IsMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
+else
+    Lib.IsMobile = Lib.Settings.Mobile == true
+end
+if Lib.IsMobile and not (type(genv.oscc_settings) == "table" and genv.oscc_settings.Font) then
+    Lib.Settings.Font = "ProggyClean"
+end
 Lib.MenuGlow, Lib.BgBlur = Lib.Settings.MenuGlow, Lib.Settings.BgBlur
 Lib.Scales = {}
+Lib._userScale = Lib.Settings.UIScale
 
 local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 local function Preset(accent, shine, gtop, gbot, grab)
@@ -132,9 +144,16 @@ function Lib:SetTextOutline(on)
     self.Settings.TextOutline = on
     for o in pairs(self.FontObjs) do pcall(function() o.TextStrokeTransparency = on and 0.35 or 1 end) end
 end
-function Lib:SetUIScale(x)
+function Lib:_ApplyScale()
+    local x = self._userScale or 1
+    if self.Settings.AutoFit and self._fit then x = math.min(x, self._fit) end
+    x = math.max(x, 0.5)
     self.Settings.UIScale = x
     for _, sc in ipairs(self.Scales) do sc.Scale = x end
+end
+function Lib:SetUIScale(x)
+    self._userScale = x
+    self:_ApplyScale()
 end
 local SymbolFont = Font.fromEnum(Enum.Font.GothamBold)
 
@@ -352,6 +371,16 @@ local function Over(gui)
 end
 local function IsClick(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
 local function IsMove(i) return i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch end
+local function Follows(drag, i)
+    if not drag then return false end
+    if drag.UserInputType == Enum.UserInputType.Touch then return i == drag end
+    return i.UserInputType == Enum.UserInputType.MouseMovement
+end
+local function Releases(drag, i)
+    if not drag then return false end
+    if drag.UserInputType == Enum.UserInputType.Touch then return i == drag end
+    return i.UserInputType == Enum.UserInputType.MouseButton1
+end
 
 function Lib:_Front(holder)
     self._z += 1
@@ -359,17 +388,18 @@ function Lib:_Front(holder)
 end
 
 local function Draggable(handle, target)
-    local dragging, start, startPos
+    local drag, start, startPos
+    pcall(function() handle.Active = true target.Active = true end)
     handle.InputBegan:Connect(function(i)
-        if IsClick(i) then
-            dragging, start, startPos = true, PointerPos(i), target.Position
+        if IsClick(i) and not drag then
+            drag, start, startPos = i, PointerPos(i), target.Position
             Lib:_Front(target)
             Lib:_ClosePopup()
         end
     end)
-    Lib:Connect(UIS.InputEnded, function(i) if IsClick(i) then dragging = false end end)
+    Lib:Connect(UIS.InputEnded, function(i) if Releases(drag, i) then drag = nil end end)
     Lib:Connect(UIS.InputChanged, function(i)
-        if dragging and IsMove(i) then
+        if Follows(drag, i) then
             local d = PointerPos(i) - start
             target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
         end
@@ -377,25 +407,26 @@ local function Draggable(handle, target)
 end
 
 local function DragInput(hit, ref, onUpdate, onStart, onEnd)
-    local dragging = false
+    local drag
+    pcall(function() hit.Active = true end)
     local function upd(i)
         local p, ap, as = PointerPos(i), ref.AbsolutePosition, ref.AbsoluteSize
         onUpdate(math.clamp((p.X - ap.X) / math.max(as.X, 1), 0, 1), math.clamp((p.Y - ap.Y) / math.max(as.Y, 1), 0, 1))
     end
     hit.InputBegan:Connect(function(i)
-        if IsClick(i) then
-            dragging = true
+        if IsClick(i) and not drag then
+            drag = i
             if onStart then onStart() end
             upd(i)
         end
     end)
     Lib:Connect(UIS.InputEnded, function(i)
-        if dragging and IsClick(i) then
-            dragging = false
+        if Releases(drag, i) then
+            drag = nil
             if onEnd then onEnd() end
         end
     end)
-    Lib:Connect(UIS.InputChanged, function(i) if dragging and IsMove(i) then upd(i) end end)
+    Lib:Connect(UIS.InputChanged, function(i) if Follows(drag, i) then upd(i) end end)
 end
 
 local KeyShort = {
@@ -492,7 +523,7 @@ local TipText = Text(TipFill, "", { Size = UDim2.new(), AutomaticSize = Enum.Aut
 Pad(2, 2, 5, 5).Parent = TipText
 Fit(TipOuter, TipText)
 function Lib:_Tip(obj, text)
-    if not text then return end
+    if not text or Lib.IsMobile then return end
     obj.MouseEnter:Connect(function()
         TipText.Text = text
         TipOuter.Visible = true
@@ -810,6 +841,7 @@ function Lib:Unload()
     table.clear(self.KeyHandlers)
     table.clear(self.Rainbow)
     pcall(function() Blur:Destroy() end)
+    pcall(function() if self._mbtnGui then self._mbtnGui:Destroy() end end)
     local wait = 0
     if self.Settings.Animations then
         for _, w in ipairs(self.Windows) do
@@ -1697,12 +1729,16 @@ function Lib:CreateWindow(opts)
     local vp = Gui.AbsoluteSize
     local W = opts.Width or 548
     local H = math.min(opts.Height or 568, math.max(vp.Y - 40, 360))
+    if Lib.IsMobile then
+        W = math.min(W, math.max(vp.X - 24, 320))
+        H = math.min(opts.Height or 568, math.max(vp.Y - 24, 240))
+    end
     local Window = { Tabs = {}, Visible = true, ToggleKey = opts.ToggleKey or Lib.Settings.MenuKey }
     table.insert(self.Windows, Window)
 
     local Holder = New("Frame", {
         Parent = Gui, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 10),
-        Size = UDim2.fromOffset(W, H), BackgroundTransparency = 1, ZIndex = 50,
+        Size = UDim2.fromOffset(W, H), BackgroundTransparency = 1, ZIndex = 50, Active = true,
     })
     local Glow = New("ImageLabel", {
         Parent = Holder, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(1, 48, 1, 48),
@@ -1756,15 +1792,16 @@ function Lib:CreateWindow(opts)
     do
         local resizing, start, startSize, startPos
         grip.InputBegan:Connect(function(i)
-            if IsClick(i) then resizing, start, startSize, startPos = true, PointerPos(i), Holder.AbsoluteSize, Holder.Position end
+            if IsClick(i) and not resizing then resizing, start, startSize, startPos = i, PointerPos(i), Holder.AbsoluteSize, Holder.Position end
         end)
-        Lib:Connect(UIS.InputEnded, function(i) if IsClick(i) then resizing = false end end)
+        Lib:Connect(UIS.InputEnded, function(i) if Releases(resizing, i) then resizing = nil end end)
         Lib:Connect(UIS.InputChanged, function(i)
-            if resizing and IsMove(i) then
+            if Follows(resizing, i) then
                 local d = PointerPos(i) - start
-                local nw, nh = math.max(420, startSize.X + d.X), math.max(320, startSize.Y + d.Y)
+                local sc = Lib.Settings.UIScale
+                local nw, nh = math.max(320, startSize.X / sc + d.X / sc), math.max(240, startSize.Y / sc + d.Y / sc)
                 Holder.Size = UDim2.fromOffset(nw, nh)
-                Holder.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + (nw - startSize.X) / 2, startPos.Y.Scale, startPos.Y.Offset + (nh - startSize.Y) / 2)
+                Holder.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + (nw * sc - startSize.X) / 2, startPos.Y.Scale, startPos.Y.Offset + (nh * sc - startSize.Y) / 2)
             end
         end)
     end
@@ -1886,6 +1923,7 @@ function Lib:CreateWindow(opts)
 
     local winScale = New("UIScale", { Parent = Holder, Scale = Lib.Settings.UIScale })
     table.insert(Lib.Scales, winScale)
+    Window.BaseSize = Vector2.new(W, H)
     function Window:SetVisible(v)
         self.Visible = v
         Lib:_ClosePopup()
@@ -1928,7 +1966,7 @@ function Lib:CreateWindow(opts)
     end
     local closeIcon
     closeIcon = Icon("×", "close", function()
-        local key = KeyName(Window.ToggleKey)
+        local key = Lib.IsMobile and "os.cc button" or KeyName(Window.ToggleKey)
         Lib:_Menu(closeIcon, {
             { Text = "hide menu (" .. key .. ")", Callback = function() Window:SetVisible(false) end },
             { Text = "hide everything (" .. key .. ")", Callback = function() Lib:SetAllVisible(false) end },
@@ -1955,6 +1993,8 @@ function Lib:CreateWindow(opts)
         end
     end })
     self:_BuildChrome(Window)
+    self:_MobileButton()
+    self:_FitScreen()
     self:_UpdateBlur()
     return Window
 end
@@ -1965,5 +2005,70 @@ task.delay(2.5, function()
         pcall(function() Lib:Notify({ Title = "os.cc", Content = "library loaded, run the example script to open the menu", Duration = 8 }) end)
     end
 end)
+
+function Lib:ToggleMenu()
+    if self.Unloaded then return end
+    if self.AllHidden then
+        self:SetAllVisible(true)
+        for _, w in ipairs(self.Windows) do w:SetVisible(true) end
+        return
+    end
+    local w = self.Windows[1]
+    if w then w:Toggle() end
+end
+
+function Lib:_FitScreen()
+    local vp = Gui.AbsoluteSize
+    if vp.X < 50 or vp.Y < 50 then return end
+    local fit = 1
+    for _, w in ipairs(self.Windows) do
+        if w.BaseSize then fit = math.min(fit, (vp.X - 16) / w.BaseSize.X, (vp.Y - 16) / w.BaseSize.Y) end
+    end
+    self._fit = fit
+    self:_ApplyScale()
+    if self.IsMobile then
+        for _, w in ipairs(self.Windows) do
+            if w.Holder then w.Holder.Position = UDim2.fromScale(0.5, 0.5) end
+        end
+    end
+end
+Lib:Connect(Gui:GetPropertyChangedSignal("AbsoluteSize"), function() Lib:_FitScreen() end)
+
+function Lib:_MobileButton()
+    if self._mbtn or not (self.Settings.MobileButton and self.IsMobile) then return end
+    local bg = New("ScreenGui", {
+        Name = HttpService:GenerateGUID(false):sub(1, 8), ResetOnSpawn = false, IgnoreGuiInset = true,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 1000,
+    })
+    pcall(function() if protect_gui then protect_gui(bg) end end)
+    bg.Parent = Gui.Parent
+    self._mbtnGui = bg
+    local outer, fill = Box(bg, "fixed", { Size = UDim2.fromOffset(64, 32), Position = UDim2.new(0, 12, 0.5, -16), Top = "BgTop", Bot = "BgBot", Button = true })
+    AccentLine(fill)
+    Text(fill, self.Name, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center, Theme = { TextColor3 = "Accent" } })
+    outer.Active = true
+    self._mbtn = outer
+    local press, start, startAbs, moved
+    outer.InputBegan:Connect(function(i)
+        if IsClick(i) and not press then
+            press, start, startAbs, moved = i, PointerPos(i), outer.AbsolutePosition, false
+        end
+    end)
+    self:Connect(UIS.InputChanged, function(i)
+        if not Follows(press, i) then return end
+        local d = PointerPos(i) - start
+        if d.Magnitude > 8 then moved = true end
+        if moved then
+            local vp, sz = bg.AbsoluteSize, outer.AbsoluteSize
+            outer.Position = UDim2.fromOffset(math.clamp(startAbs.X + d.X, 0, vp.X - sz.X), math.clamp(startAbs.Y + d.Y, 0, vp.Y - sz.Y))
+        end
+    end)
+    self:Connect(UIS.InputEnded, function(i)
+        if Releases(press, i) then
+            if not moved then self:ToggleMenu() end
+            press = nil
+        end
+    end)
+end
 
 return Lib
