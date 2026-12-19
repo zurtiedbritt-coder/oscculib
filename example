@@ -1,0 +1,114 @@
+getgenv().oscc_settings = {
+    MenuKey = Enum.KeyCode.RightShift,
+    HideAllKey = Enum.KeyCode.End,
+    UnloadKey = nil,
+    Theme = "Sakura",
+    Font = "ProggyTiny",
+    Snow = true,
+    UIScale = 1,
+    DisableOnUnload = true,
+    ConfirmUnload = true,
+}
+
+local LIB_URL = "https://raw.githubusercontent.com/zurtiedbritt-coder/oscculib/refs/heads/main/oscc.lua"
+
+LIB_URL = LIB_URL:gsub("^https?://github%.com/(.-)/blob/", "https://raw.githubusercontent.com/%1/")
+LIB_URL = LIB_URL:gsub("^https?://pastebin%.com/(%w+)$", "https://pastebin.com/raw/%1")
+
+local source
+if LIB_URL:find("^https?://") then
+    local ok, res = pcall(function() return game:HttpGet(LIB_URL) end)
+    assert(ok and res and #res > 0, "[os.cc] couldn't download the library from LIB_URL: " .. tostring(res))
+    source = res
+elseif isfile and isfile("os.cc/oscc.lua") then
+    source = readfile("os.cc/oscc.lua")
+else
+    error("[os.cc] no library found. paste the raw link to oscc.lua into LIB_URL, or put oscc.lua in your workspace as os.cc/oscc.lua")
+end
+local chunk, compileErr = loadstring(source, "=os.cc")
+assert(chunk, "[os.cc] the library didn't compile. if you used a link, make sure it's the RAW file, not the web page. (" .. tostring(compileErr) .. ")")
+local Lib = chunk()
+assert(type(Lib) == "table" and Lib.CreateWindow, "[os.cc] LIB_URL didn't return the os.cc library")
+
+local Players = game:GetService("Players")
+local Camera = workspace.CurrentCamera
+local defaultFov = Camera.FieldOfView
+
+Lib:OnUnload(function()
+    Camera.FieldOfView = defaultFov
+    print("[os.cc] closed, everything cleaned up")
+end)
+
+local Window = Lib:CreateWindow({ Title = "os.cc | example", Subtitle = "lock in" })
+
+local Main = Window:Tab("main", "home")
+
+local Toggles = Main:Section("Toggles", "Left")
+Toggles:Toggle({ Name = "Basic Toggle", Flag = "basic", Callback = function(on) print("basic:", on) end })
+Toggles:Toggle({ Name = "On By Default", Default = true, Flag = "on_default" })
+Toggles:Toggle({ Name = "Toggle + Keybind", Flag = "with_key" })
+    :AddKeybind({ Name = "with key", Default = Enum.KeyCode.G, Mode = "toggle", Flag = "with_key_bind" })
+Toggles:Toggle({ Name = "Hold To Use", Flag = "hold" })
+    :AddKeybind({ Name = "hold me", Default = Enum.UserInputType.MouseButton2, Mode = "hold", Flag = "hold_bind" })
+Toggles:Toggle({ Name = "Toggle + Color", Flag = "with_color" })
+    :AddColorPicker({ Default = Color3.fromRGB(255, 255, 255), Flag = "with_color_col" })
+Toggles:Toggle({ Name = "Toggle + Both", Flag = "both", Tooltip = "addons stack on the right" })
+    :AddColorPicker({ Default = Color3.fromRGB(214, 120, 158), Transparency = 0.3, Flag = "both_col" })
+    :AddKeybind({ Name = "both", Default = Enum.KeyCode.B, Flag = "both_bind" })
+
+local Sliders = Main:Section("Sliders", "Right")
+Sliders:Slider({ Name = "Field Of View", Min = 30, Max = 120, Default = defaultFov, Suffix = "°", Flag = "fov",
+    Callback = function(v) Camera.FieldOfView = v end })
+Sliders:Slider({ Name = "Decimals", Min = 0, Max = 1, Increment = 0.01, Default = 0.5, Flag = "decimals" })
+Sliders:Slider({ Name = "Percent", Min = 0, Max = 100, Increment = 5, Default = 35, Suffix = "%", Flag = "percent" })
+
+local Drops = Main:Section("Dropdowns", "Left")
+Drops:Dropdown({ Name = "Single", Options = { "Head", "Torso", "Legs" }, Default = "Head", Flag = "single",
+    Callback = function(v) print("single:", v) end })
+Drops:Dropdown({ Name = "Multi", Multi = true, Options = { "one", "two", "three", "four" }, Default = { "one" }, Flag = "multi",
+    Callback = function(list) print("multi:", table.concat(list, ", ")) end })
+local function PlayerNames()
+    local t = {}
+    for _, p in ipairs(Players:GetPlayers()) do table.insert(t, p.Name) end
+    return t
+end
+local playerList = Drops:Dropdown({ Name = "Target HUD Player", Options = PlayerNames(), Default = Players.LocalPlayer.Name, IgnoreConfig = true,
+    Callback = function(name) Lib:SetTarget(name and Players:FindFirstChild(name)) end })
+Drops:Button({ Name = "Refresh Players", Callback = function() playerList:Refresh(PlayerNames(), true) end })
+
+local Inputs = Main:Section("Inputs & Keybinds", "Right")
+Inputs:Input({ Name = "Text Box", Placeholder = "type here", Flag = "text", Callback = function(t) print("text:", t) end })
+Inputs:Input({ Name = "Numbers Only", Placeholder = "123", Numeric = true, Flag = "number" })
+Inputs:Keybind({ Name = "Press Keybind", Default = Enum.KeyCode.N, Flag = "press_key",
+    Callback = function() Lib:Notify({ Title = "keybind", Content = "you pressed N" }) end })
+Inputs:Keybind({ Name = "Toggle Keybind", Default = Enum.KeyCode.T, Mode = "toggle", Flag = "toggle_key",
+    Callback = function(state) print("toggle key:", state) end })
+
+local Colors = Main:Section("Colors", "Left")
+Colors:ColorPicker({ Name = "Color", Default = Color3.fromRGB(214, 120, 158), Flag = "color" })
+Colors:ColorPicker({ Name = "Color + Alpha", Default = Color3.fromRGB(84, 150, 232), Transparency = 0.25, Flag = "color_alpha" })
+Colors:ColorPicker({ Name = "Rainbow", Default = Color3.fromRGB(255, 0, 0), Rainbow = true, Flag = "color_rainbow" })
+
+local Buttons = Main:Section("Buttons & Text", "Right")
+Buttons:Button({ Name = "Notification", Callback = function() Lib:Notify({ Title = "hello world", Content = "this is a notification" }) end })
+Buttons:Button({ Name = "Confirm Button", Confirm = true, Callback = function() Lib:Notify("confirmed") end })
+Buttons:Button({ Name = "Random Theme", Callback = function()
+    local name = Lib.PresetOrder[math.random(#Lib.PresetOrder)]
+    Lib:SetTheme(name)
+    Lib:Notify({ Title = "theme", Content = "switched to " .. name })
+end })
+Buttons:Divider()
+Buttons:Label("labels wrap on their own and support <b>rich text</b>.")
+
+local Close = Main:Section("Close / Hide", "Left")
+Close:Button({ Name = "Hide Menu", Callback = function() Window:SetVisible(false) end })
+Close:Button({ Name = "Hide Everything", Callback = function() Lib:SetAllVisible(false) end })
+Close:Button({ Name = "Close UI (unload)", Confirm = true, Callback = function() Lib:Unload() end })
+Close:Keybind({ Name = "Close UI Key", Flag = "close_key", Callback = function() Lib:Unload() end })
+Close:Label("menu key brings the menu back after hiding. close ui removes everything for good, run the script again to reopen.")
+
+Lib:SetTarget(Players.LocalPlayer)
+Lib:LoadAutoload()
+task.delay(0.3, function()
+    Lib:Notify({ Title = Lib.Name, Content = "loaded · RightShift to open / close", Duration = 6 })
+end)
